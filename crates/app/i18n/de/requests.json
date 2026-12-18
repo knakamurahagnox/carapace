@@ -212,7 +212,8 @@
     "wrapHint": "Zeilen umbrechen (Alt+Z)",
     "connecting": "Verbindung mit {host}…",
     "via": "über {host}",
-    "viaIn": "über {host} · {env}"
+    "viaIn": "über {host} · {env}",
+    "redirectHeld": "Weiterleitung zu {host} nicht gefolgt: Eine über einen Host gesendete Anfrage folgt nur Weiterleitungen zu ihrem eigenen Host und Port."
   },
   "error": {
     "missingTitle": "Fehlende Variablen in {env}",

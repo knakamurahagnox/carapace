@@ -578,3 +578,108 @@ fn a_host_outside_the_requests_scope_is_refused_before_any_network_call() {
     let ready = prepare_in(&w, &w.home_request, &d, None).unwrap();
     assert_eq!(ready.via.unwrap().name, "home");
 }
+
+/// Answers `GET /start` with a 302 to `location`, anything else with 204; counts connections.
+async fn redirecting_server(
+    location: String,
+) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = hits.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).await.unwrap_or(0);
+            let response = if buf[..n].starts_with(b"GET /start ") {
+                format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+            } else {
+                "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_owned()
+            };
+            let _ = s.write_all(response.as_bytes()).await;
+        }
+    });
+    (port, hits)
+}
+
+#[tokio::test]
+async fn a_redirect_through_a_host_stays_on_the_requests_host_and_port() {
+    let v = via_world().await;
+    let (inside, inside_hits) = redirecting_server(String::new()).await;
+    let (port, _) = redirecting_server(format!("http://127.0.0.1:{inside}/metadata")).await;
+    let mut d = v.draft(port);
+    d.url = format!("http://${{host}}:{port}/start");
+    let r = v.send(&d, Some(&v.w.env)).await.unwrap();
+    assert_eq!(r.status, 302);
+    assert_eq!(
+        r.redirect_held.as_deref(),
+        Some(format!("127.0.0.1:{inside}").as_str())
+    );
+    assert!(r.redirects.is_empty());
+    assert_eq!(inside_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(v.server.forwards(), vec![format!("127.0.0.1:{port}")]);
+
+    let (same, _) = redirecting_server("/next".into()).await;
+    let mut d = v.draft(same);
+    d.url = format!("http://${{host}}:{same}/start");
+    let r = v.send(&d, Some(&v.w.env)).await.unwrap();
+    assert_eq!((r.status, r.redirect_held), (204, None));
+    assert_eq!(r.redirects.len(), 1);
+}
+
+#[tokio::test]
+async fn a_dropped_stream_closes_its_channel() {
+    let v = via_world().await;
+    let id = crate::ssh::connection_id(&v.host, Some(&v.w.env));
+    let session = v.connected.manager.session(&id).await.unwrap();
+    let channel = crate::http::SshChannel::new(session, "web".into(), id);
+    let io = crate::http::Transport::connect(
+        &channel,
+        "127.0.0.1",
+        v.http_port,
+        std::time::Duration::from_secs(5),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("the channel opens"));
+    assert_eq!(v.server.closed_channels(), 0);
+    drop(io);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while v.server.closed_channels() == 0 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(v.server.closed_channels(), 1);
+}
+
+#[tokio::test]
+async fn a_channel_confirmed_after_the_send_gave_up_is_closed() {
+    let v = via_world().await;
+    v.server
+        .delay_forwarding(std::time::Duration::from_millis(600));
+    let id = crate::ssh::connection_id(&v.host, Some(&v.w.env));
+    let session = v.connected.manager.session(&id).await.unwrap();
+    let channel = crate::http::SshChannel::new(session, "web".into(), id);
+    let e = crate::http::Transport::connect(
+        &channel,
+        "127.0.0.1",
+        v.http_port,
+        std::time::Duration::from_millis(100),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(matches!(
+        e,
+        crate::http::HttpError::Via {
+            kind: crate::http::ViaKind::Other,
+            ..
+        }
+    ));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while v.server.closed_channels() == 0 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(v.server.closed_channels(), 1);
+}

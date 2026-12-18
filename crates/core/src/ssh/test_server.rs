@@ -64,6 +64,8 @@ struct Shared {
     refuse_forwarding: Arc<Mutex<Option<russh::ChannelOpenFailure>>>,
     /// `host:port` of every `direct-tcpip` channel asked for.
     forwards: Arc<Mutex<Vec<String>>>,
+    /// How long the server waits before answering a `direct-tcpip` open.
+    forward_delay: Arc<Mutex<Duration>>,
     fs: MemFs,
 }
 
@@ -109,6 +111,11 @@ impl TestServer {
     /// Refuses `direct-tcpip` channels with `reason` (`None`: forwards them).
     pub fn refuse_forwarding(&self, reason: Option<russh::ChannelOpenFailure>) {
         *self.shared.refuse_forwarding.lock().unwrap() = reason;
+    }
+
+    /// Answers `direct-tcpip` opens only after `delay`.
+    pub fn delay_forwarding(&self, delay: Duration) {
+        *self.shared.forward_delay.lock().unwrap() = delay;
     }
 
     /// `host:port` of every `direct-tcpip` channel asked for so far.
@@ -243,6 +250,8 @@ impl server::Handler for AcceptAll {
     ) -> Result<(), Self::Error> {
         let target = format!("{host_to_connect}:{port_to_connect}");
         self.shared.forwards.lock().unwrap().push(target.clone());
+        let delay = *self.shared.forward_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
         let refusal = self.shared.refuse_forwarding.lock().unwrap().clone();
         if let Some(reason) = refusal {
             reply.reject(reason).await;

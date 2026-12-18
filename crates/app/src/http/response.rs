@@ -402,6 +402,13 @@ fn done(
                 .child(format::size(result.sizes.body))
                 .tooltip(move |window, cx| Tooltip::new(size_hint.clone()).build(window, cx)),
         )
+        .when_some(result.redirect_held.clone(), |d, host| {
+            d.child(div().text_sm().text_color(cx.theme().warning).child(tf(
+                "requests.response.redirectHeld",
+                "Redirect to {host} not followed: a request sent through a host only follows redirects to its own host and port.",
+                &[("host", &host)],
+            )))
+        })
         .map(|d| match (&result.via, &result.environment) {
             (Some(via), env) => {
                 let text = match env {

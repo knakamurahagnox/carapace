@@ -96,6 +96,9 @@ pub struct Exchange {
     /// Each redirect followed, unmasked.
     pub redirects: Vec<Hop>,
     pub dropped_hosts: Vec<String>,
+    /// `host:port` of a redirect that was not followed because it left the request's host and
+    /// port over a transport limited to them; the 3xx is the result. Unmasked.
+    pub held: Option<String>,
 }
 
 pub struct Client {
@@ -370,15 +373,18 @@ impl Client {
         budget: Duration,
         cap: usize,
     ) -> Result<Exchange, HttpError> {
-        self.send_over(&*self.transport, out, follow, budget, cap)
+        self.send_over(&*self.transport, false, out, follow, budget, cap)
             .await
     }
 
     /// [`Client::send`] over `transport` instead of the client's own: every hop of the
-    /// redirect chain goes through it.
+    /// redirect chain goes through it. With `same_endpoint`, a redirect to another host or
+    /// port is not followed: over a host's SSH connection it would let any server the request
+    /// reaches send the next request to an address inside that host's network.
     pub async fn send_over(
         &self,
         transport: &dyn Transport,
+        same_endpoint: bool,
         mut out: Outgoing,
         follow: bool,
         budget: Duration,
@@ -406,12 +412,26 @@ impl Client {
                     url: out.url,
                     redirects,
                     dropped_hosts,
+                    held: None,
                 });
             };
             if redirects.len() >= MAX_REDIRECTS {
                 return Err(HttpError::TooManyRedirects);
             }
             next.set_fragment(None);
+            if same_endpoint {
+                let (from, to) = (target::endpoint(&current)?, target::endpoint(&next)?);
+                if (&from.host, from.port) != (&to.host, to.port) {
+                    return Ok(Exchange {
+                        head,
+                        body: Received::empty(),
+                        url: out.url,
+                        redirects,
+                        dropped_hosts,
+                        held: Some(to.display()),
+                    });
+                }
+            }
             let cross = target::origin(&next) != target::origin(&current);
             let to_get = head.status == 303 && out.method != hyper::Method::HEAD
                 || matches!(head.status, 301 | 302) && out.method == hyper::Method::POST;
@@ -424,6 +444,7 @@ impl Client {
                     url: out.url,
                     redirects,
                     dropped_hosts,
+                    held: None,
                 });
             }
             if to_get {

@@ -82,6 +82,9 @@ pub struct HttpResult {
     pub sent: Sent,
     pub redirects: Vec<Redirect>,
     pub dropped_auth_hosts: Vec<String>,
+    /// `host:port` of a redirect not followed because the request went through a host and the
+    /// redirect left its host and port; masked.
+    pub redirect_held: Option<String>,
     pub environment: Option<EnvironmentRef>,
     pub via: Option<ViaRef>,
 }
@@ -182,7 +185,7 @@ pub async fn run_over(
         match transport {
             Some(t) => {
                 client
-                    .send_over(t, prepared.outgoing, follow, budget, KEEP_CAP)
+                    .send_over(t, true, prepared.outgoing, follow, budget, KEEP_CAP)
                     .await
             }
             None => {
@@ -224,6 +227,7 @@ pub async fn run_over(
         .map(|(n, v)| (shown(n), shown(v)))
         .collect();
     let dropped_auth_hosts = exchange.dropped_hosts.iter().map(|h| shown(h)).collect();
+    let redirect_held = exchange.held.as_deref().map(&mut shown);
     let redirects = exchange
         .redirects
         .into_iter()
@@ -274,6 +278,7 @@ pub async fn run_over(
         sent: prepared.sent,
         redirects,
         dropped_auth_hosts,
+        redirect_held,
         environment: None,
         via: None,
     })

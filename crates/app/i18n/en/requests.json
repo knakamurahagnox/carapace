@@ -212,7 +212,8 @@
     "wrapHint": "Wrap lines (Alt+Z)",
     "connecting": "Connecting to {host}…",
     "via": "via {host}",
-    "viaIn": "via {host} · {env}"
+    "viaIn": "via {host} · {env}",
+    "redirectHeld": "Redirect to {host} not followed: a request sent through a host only follows redirects to its own host and port."
   },
   "error": {
     "missingTitle": "Missing variables in {env}",

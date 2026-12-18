@@ -63,15 +63,24 @@ impl Transport for SshChannel {
             if self.ended() {
                 return Err(fail(ViaKind::Ended));
             }
-            let open = self.session.handle.channel_open_direct_tcpip(
-                host,
-                u32::from(port),
-                ORIGINATOR.0,
-                ORIGINATOR.1,
-            );
-            match tokio::time::timeout(budget, open).await {
-                Ok(Ok(channel)) => Ok(Box::new(channel.into_stream()) as BoxIo),
-                Ok(Err(russh::Error::ChannelOpenFailure(reason))) => {
+            // The open runs in its own task: a send cancelled or timed out while the server has
+            // not answered yet would otherwise drop the open half-way, and russh would register
+            // the late confirmation with no owner and never close it (a dropped `Channel`
+            // sends no CHANNEL_CLOSE; only a dropped stream does).
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let handle = self.session.handle.clone();
+            let target = host.to_owned();
+            tokio::spawn(async move {
+                let opened = handle
+                    .channel_open_direct_tcpip(target, u32::from(port), ORIGINATOR.0, ORIGINATOR.1)
+                    .await;
+                if let Err(Ok(late)) = tx.send(opened) {
+                    let _ = late.close().await;
+                }
+            });
+            match tokio::time::timeout(budget, rx).await {
+                Ok(Ok(Ok(channel))) => Ok(Box::new(channel.into_stream()) as BoxIo),
+                Ok(Ok(Err(russh::Error::ChannelOpenFailure(reason)))) => {
                     // The reason code only: the description the server sent is peer text.
                     log::warn!(
                         "connection {}: the server refused a forwarding channel (reason code {})",
@@ -80,8 +89,8 @@ impl Transport for SshChannel {
                     );
                     Err(fail(kind_of(&reason)))
                 }
-                Ok(Err(_)) if self.ended() => Err(fail(ViaKind::Ended)),
-                Ok(Err(_)) => Err(fail(ViaKind::Other)),
+                Ok(_) if self.ended() => Err(fail(ViaKind::Ended)),
+                Ok(_) => Err(fail(ViaKind::Other)),
                 Err(_) => Err(fail(ViaKind::Other)),
             }
         })

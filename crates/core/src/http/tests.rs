@@ -983,6 +983,7 @@ fn the_result_serializes_as_the_frontend_reads_it() {
         },
         redirects: vec![],
         dropped_auth_hosts: vec![],
+        redirect_held: None,
         environment: None,
         via: None,
     };

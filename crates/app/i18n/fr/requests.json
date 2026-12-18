@@ -212,7 +212,8 @@
     "wrapHint": "Retour automatique à la ligne (Alt+Z)",
     "connecting": "Connexion à {host}…",
     "via": "via {host}",
-    "viaIn": "via {host} · {env}"
+    "viaIn": "via {host} · {env}",
+    "redirectHeld": "Redirection vers {host} non suivie : une requête envoyée via un hôte ne suit que les redirections vers son propre hôte et port."
   },
   "error": {
     "missingTitle": "Variables manquantes dans {env}",

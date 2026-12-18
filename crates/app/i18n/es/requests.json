@@ -212,7 +212,8 @@
     "wrapHint": "Ajustar líneas (Alt+Z)",
     "connecting": "Conectando con {host}…",
     "via": "a través de {host}",
-    "viaIn": "a través de {host} · {env}"
+    "viaIn": "a través de {host} · {env}",
+    "redirectHeld": "No se siguió la redirección a {host}: una solicitud enviada a través de un host solo sigue redirecciones a su propio host y puerto."
   },
   "error": {
     "missingTitle": "Faltan variables en {env}",

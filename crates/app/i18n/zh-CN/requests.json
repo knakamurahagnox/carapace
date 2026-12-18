@@ -212,7 +212,8 @@
     "wrapHint": "自动换行（Alt+Z）",
     "connecting": "正在连接 {host}…",
     "via": "经由 {host}",
-    "viaIn": "经由 {host} · {env}"
+    "viaIn": "经由 {host} · {env}",
+    "redirectHeld": "未跟随到 {host} 的重定向：通过主机发送的请求只跟随指向其自身主机和端口的重定向。"
   },
   "error": {
     "missingTitle": "{env} 中缺少变量",

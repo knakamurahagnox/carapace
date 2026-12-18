@@ -212,7 +212,8 @@
     "wrapHint": "Quebrar linhas (Alt+Z)",
     "connecting": "Conectando a {host}…",
     "via": "via {host}",
-    "viaIn": "via {host} · {env}"
+    "viaIn": "via {host} · {env}",
+    "redirectHeld": "Redirecionamento para {host} não seguido: uma requisição enviada por meio de um host só segue redirecionamentos para o próprio host e porta."
   },
   "error": {
     "missingTitle": "Variáveis ausentes em {env}",
