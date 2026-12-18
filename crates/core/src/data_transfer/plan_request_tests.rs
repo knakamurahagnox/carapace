@@ -8,6 +8,7 @@ fn request(n: u32, name: &str, project: Option<u32>, url: &str) -> Node {
         project_id: project.map(id),
         parent_id: None,
         definition: RequestDefinition {
+            via_host_id: None,
             url: url.into(),
             auth: RequestAuth::Bearer {
                 token: Some("${tok}".into()),
@@ -154,4 +155,78 @@ fn placed_requests_count_in_needs_secret_and_undefined() {
             request_count: 1,
         }]
     );
+}
+
+fn via(mut n: Node, host: u32) -> Node {
+    if let Node::Request(r) = &mut n {
+        r.definition.via_host_id = Some(id(host));
+    }
+    n
+}
+
+fn via_of(out: &Outcome, name: &str) -> Option<String> {
+    out.result
+        .nodes
+        .iter()
+        .filter_map(Node::as_request)
+        .find(|r| r.name == name)
+        .unwrap()
+        .definition
+        .via_host_id
+        .clone()
+}
+
+#[test]
+fn imported_requests_follow_their_host_to_its_id_here_or_go_direct() {
+    let here = local(
+        vec![secret("tok")],
+        vec![],
+        vec![host(10, "web", None, None)],
+    );
+    let theirs = local(
+        vec![secret("tok")],
+        vec![],
+        vec![
+            host(20, "web", None, None),
+            via(request(21, "through web", None, "https://a.example/"), 20),
+            via(request(22, "through gone", None, "https://a.example/"), 99),
+        ],
+    );
+    let f = file(FileScope::Home, &theirs, vec![]);
+
+    let merged = run(&here, &f, Strategy::Merge);
+    assert_eq!(via_of(&merged, "through web"), Some(id(10)));
+    assert_eq!(via_of(&merged, "through gone"), None);
+
+    let copied = run(&here, &f, Strategy::Duplicate);
+    let web_copy = copied
+        .result
+        .nodes
+        .iter()
+        .filter_map(Node::as_host)
+        .find(|h| h.id != id(10))
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(via_of(&copied, "through web"), Some(web_copy));
+}
+
+#[test]
+fn an_imported_request_never_goes_through_a_host_of_another_scope() {
+    let p = project(5, "Api", vec![]);
+    let theirs = local(
+        vec![secret("tok")],
+        vec![p],
+        vec![
+            host(20, "home web", None, None),
+            via(request(21, "r", Some(5), "https://a.example/"), 20),
+        ],
+    );
+    let f = file(FileScope::All, &theirs, vec![]);
+    let out = run(
+        &local(vec![secret("tok")], vec![], vec![]),
+        &f,
+        Strategy::Merge,
+    );
+    assert_eq!(via_of(&out, "r"), None);
 }
