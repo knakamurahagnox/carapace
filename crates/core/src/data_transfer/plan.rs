@@ -1216,8 +1216,9 @@ impl<'a> Builder<'a> {
     }
 
     /// Imported requests send through the imported host under its id here. A host that is not
-    /// in the result, or not in the request's scope there, is dropped: the request goes direct
-    /// rather than through another server.
+    /// in the result, or not in the request's scope there, keeps the file's id: the request
+    /// shows its host as missing and refuses to send. Going direct instead would send its
+    /// headers and body from this computer to whatever the URL resolves to here.
     fn via_hosts(&mut self) {
         let imported: HashSet<&str> = self.node_map.values().map(String::as_str).collect();
         let decided: Vec<(String, Option<String>)> = self
@@ -1233,8 +1234,8 @@ impl<'a> Builder<'a> {
                     .result
                     .host(mapped)
                     .filter(|h| h.project_id == r.project_id)
-                    .map(|h| h.id.clone());
-                Some((r.id.clone(), kept))
+                    .map_or(via, |h| h.id.as_str());
+                Some((r.id.clone(), Some(kept.to_owned())))
             })
             .collect();
         for (id, via) in decided {

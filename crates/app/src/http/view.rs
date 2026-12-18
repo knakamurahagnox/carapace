@@ -137,6 +137,11 @@ pub struct RequestView {
     listed: bool,
     send_task: Task<()>,
     connect_task: Task<()>,
+    /// Host and environment of a connect still running: a new send waits for it instead of
+    /// dropping it, which would leave its prompt open with nothing behind it.
+    connecting: Option<(String, Option<String>)>,
+    /// The send that runs once that connect finishes.
+    queued: Option<(RequestDefinition, Option<String>)>,
     attempts: usize,
     save_task: Task<()>,
     tick: Task<()>,
@@ -313,6 +318,8 @@ impl RequestView {
             listed,
             send_task: Task::ready(()),
             connect_task: Task::ready(()),
+            connecting: None,
+            queued: None,
             attempts: 0,
             save_task: Task::ready(()),
             tick: Task::ready(()),
@@ -537,18 +544,38 @@ impl RequestView {
             http::send::drop_response(&cx.backend().http, &previous.response_id);
         }
         self.attempts += 1;
-        let attempt = self.attempts;
         self.phase = Phase::Connecting {
             host: host.clone(),
-            attempt,
+            attempt: self.attempts,
         };
+        self.queued = Some((draft, environment.clone()));
+        cx.notify();
+        if self.connecting.is_some() {
+            return;
+        }
+        let target = (host_id.clone(), environment.clone());
+        self.connecting = Some(target.clone());
         // Already connected: returns at once. Otherwise the usual prompts (host key,
         // credentials), never a silent connect.
-        let connecting = crate::connect::connect(host_id, environment.clone(), window, cx);
+        let connecting = crate::connect::connect(host_id, environment, window, cx);
         self.connect_task = cx.spawn_in(window, async move |this, cx| {
             let result = connecting.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !matches!(this.phase, Phase::Connecting { attempt: a, .. } if a == attempt) {
+                this.connecting = None;
+                let current = matches!(
+                    this.phase,
+                    Phase::Connecting { attempt, .. } if attempt == this.attempts
+                );
+                let Some((draft, environment)) = this.queued.take() else {
+                    return;
+                };
+                if !current {
+                    return;
+                }
+                if (draft.via_host_id.as_ref(), &environment) != (Some(&target.0), &target.1) {
+                    // Queued for another host or environment meanwhile: connect that one.
+                    this.phase = Phase::Idle;
+                    this.send(window, cx);
                     return;
                 }
                 match result {
@@ -557,6 +584,7 @@ impl RequestView {
                         this.phase = Phase::Cancelled;
                         cx.notify();
                     }
+                    // The connect flow has already told the user why.
                     Err(_) => {
                         this.phase = Phase::Failed(CommandError::new(
                             "not_connected",
@@ -571,7 +599,6 @@ impl RequestView {
                 }
             });
         });
-        cx.notify();
     }
 
     fn start_send(
@@ -652,6 +679,7 @@ impl RequestView {
             // The connect flow goes on (its prompt may be open); its result is ignored.
             Phase::Connecting { .. } => {
                 self.phase = Phase::Cancelled;
+                self.queued = None;
                 cx.notify();
             }
             _ => {}

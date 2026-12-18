@@ -177,7 +177,7 @@ fn via_of(out: &Outcome, name: &str) -> Option<String> {
 }
 
 #[test]
-fn imported_requests_follow_their_host_to_its_id_here_or_go_direct() {
+fn imported_requests_follow_their_host_to_its_id_here_never_direct() {
     let here = local(
         vec![secret("tok")],
         vec![],
@@ -196,7 +196,8 @@ fn imported_requests_follow_their_host_to_its_id_here_or_go_direct() {
 
     let merged = run(&here, &f, Strategy::Merge);
     assert_eq!(via_of(&merged, "through web"), Some(id(10)));
-    assert_eq!(via_of(&merged, "through gone"), None);
+    // Not imported: kept dangling, so the send is refused instead of going direct.
+    assert_eq!(via_of(&merged, "through gone"), Some(id(99)));
 
     let copied = run(&here, &f, Strategy::Duplicate);
     let web_copy = copied
@@ -228,5 +229,19 @@ fn an_imported_request_never_goes_through_a_host_of_another_scope() {
         &f,
         Strategy::Merge,
     );
-    assert_eq!(via_of(&out, "r"), None);
+    // The Home host keeps its own scope: the request refuses to send rather than go direct
+    // or through it.
+    let via = via_of(&out, "r").unwrap();
+    let r = out
+        .result
+        .nodes
+        .iter()
+        .filter_map(Node::as_request)
+        .find(|r| r.name == "r")
+        .unwrap();
+    assert!(
+        out.result
+            .host(&via)
+            .is_none_or(|h| h.project_id != r.project_id)
+    );
 }
